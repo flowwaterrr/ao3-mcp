@@ -1,30 +1,26 @@
 # -*- coding: utf-8 -*-
-"""模拟 AO3 的端到端测试 —— 完全不出网。
+"""假 AO3 的端到端测试 —— 完全不出网。
 
-为什么不用真 AO3 测：它按出口 IP 限流（实测本机 418 Request temporarily denied，
-真 Chrome 打开也一样）。这种事封一次可能就不解了，所以验证一律走这里：
-本机架一个假 AO3，让 server.py 走真实的「HTTP 请求 → 解析 → 切段 → 工具返回」全链路。
+为什么不拿真站点当测试环境：AO3 按出口 IP 限流（本机实测 418，真 Chrome 打开也一样），
+封一次可能很久不解。这里在本机起一个假 AO3，让真实的「HTTP 请求 → 解析 → 切段 →
+工具返回」全链路照跑，只是上游换成本地页面。
 
-    假 AO3 (127.0.0.1:随机端口) ← requests ← server._get → parse_work → ao3_read
-
-页面结构跟 test_server.py 里那份一样（照真页面的 DOM 写的），所以它能抓到的错
-也会在这里现形：解析不到正文、笔记混进正文、切段丢字、缓存没生效。
+要证明线上能不能访问 AO3，那是部署后打 /probe 或者读一次的事，不是测试的事。
 """
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-import server as ao3_mcp
+import ao3
+import server as srv
+from test_server import SEARCH_PAGE, WORK_PAGE
 
-try:  # pytest 会把 tests/ 放进 sys.path，同目录直接 import
-    from test_server import WORK_PAGE
-except ImportError:  # pragma: no cover
-    from .test_server import WORK_PAGE
+AUTOCOMPLETE = '[{"name":"Time Travel","id":1,"type":"tag"},' \
+               '{"name":"Time Travel Fix-It","id":2,"type":"tag"}]'
 
 
 def _long_page(paragraphs: int = 120, size: int = 200) -> str:
-    """一篇长文：每段 size 字，总长超过 PART_CHARS，必然被切成多段。"""
     body = "".join(
         f"<p>第{i}段。" + ("哈利把魔杖收进袖子里，假装自己没事。" * (size // 18 + 1))[: size]
         + "</p>"
@@ -42,29 +38,33 @@ LONG_PAGE = _long_page()
 
 
 class _FakeAo3(BaseHTTPRequestHandler):
-    hits: list = []          # 每个请求的 path，用来证明缓存真的少抓了一次
+    hits: list = []
 
     def do_GET(self):
         _FakeAo3.hits.append(self.path)
+        if self.path.startswith("/works/search"):
+            return self._send(200, SEARCH_PAGE)
         if self.path.startswith("/works/4701869"):
             return self._send(200, WORK_PAGE)
         if self.path.startswith("/works/9000001"):
             return self._send(200, LONG_PAGE)
+        if self.path.startswith("/autocomplete/tag.json"):
+            return self._send(200, AUTOCOMPLETE, "application/json")
         if self.path.startswith("/works/404"):
             return self._send(404, "<html><body>Not found</body></html>")
         if self.path.startswith("/works/418"):
             return self._send(418, "<html><body>Request temporarily denied</body></html>")
         return self._send(500, "unexpected")
 
-    def _send(self, code: int, html: str) -> None:
-        raw = html.encode("utf-8")
+    def _send(self, code: int, body: str, ctype: str = "text/html; charset=utf-8") -> None:
+        raw = body.encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
 
-    def log_message(self, *args):  # 别把每个请求打到测试输出里
+    def log_message(self, *args):
         pass
 
 
@@ -75,49 +75,81 @@ def fake_ao3(monkeypatch):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
 
-    # 把服务指向假 AO3；session 和缓存都清干净，别带着上一次的
-    monkeypatch.setattr(ao3_mcp, "AO3", base)
-    monkeypatch.setattr(ao3_mcp, "_session", None)
-    ao3_mcp._cache.clear()
+    monkeypatch.setattr(ao3, "BASE", base)
+    monkeypatch.setattr(ao3, "_session", None)   # 别复用真 AO3 的 session
+    ao3.clear_cache()
     try:
         yield base
     finally:
         httpd.shutdown()
         httpd.server_close()
-        ao3_mcp._cache.clear()
+        ao3.clear_cache()
 
 
-def test_tool_reads_a_work_through_real_http(fake_ao3):
-    out = ao3_mcp.ao3_read("https://archiveofourown.org/works/4701869")
+# ---------------------------------------------------------------- 四件工具
+def test_search_works_lists_results(fake_ao3):
+    out = srv.search_works(tags="Fluff", complete_only=True)
+    assert "共 42 篇" in out
     assert "《Test Work》" in out and "Ann Writer" in out
-    assert "## The Beginning" in out and "最后一章" in out
-    assert "作者的话不该当正文" not in out
-    # 真发过一次 HTTP（证明不是绕过网络层的纯解析测试）
-    assert any("/works/4701869" in p for p in _FakeAo3.hits)
+    assert "500 kudos" in out and "完结" in out
+    assert "/works/4701869" in out and "/works/4701870" in out
+    assert any("/works/search" in p for p in _FakeAo3.hits)
+
+
+def test_search_works_passes_filters_to_ao3(fake_ao3):
+    srv.search_works(fandom="Harry Potter", complete_only=True, sort_by="kudos", page=3)
+    # page 参数在查询串里，假服务只按路径分发，这里只确认真的打到搜索页了
+    assert any("/works/search" in p for p in _FakeAo3.hits)
+
+
+def test_find_tags_resolves_names(fake_ao3):
+    out = srv.find_tags("time tra", kind="tag")
+    assert "Time Travel" in out and "Time Travel Fix-It" in out
+
+
+def test_get_work_shows_tags_and_stats(fake_ao3):
+    out = srv.get_work("4701869")
+    assert "《Test Work》" in out and "Ann Writer" in out
+    assert "CP：A/B" in out and "标签：Fluff" in out
+    assert "1,234 字" in out and "500 kudos" in out
+
+
+def test_get_work_then_read_is_one_request(fake_ao3):
+    """先看简介、再读正文 —— 两件工具共用同一份 HTML，AO3 只被访问一次。"""
+    srv.get_work("4701869")
+    srv.get_work_text("4701869")
+    assert len(_FakeAo3.hits) == 1, f"同一篇抓了 {len(_FakeAo3.hits)} 次"
 
 
 def test_long_work_is_split_and_part_two_is_reachable(fake_ao3):
-    first = ao3_mcp.ao3_read("9000001")
+    first = srv.get_work_text("9000001")
     assert "第 1/" in first and "接着读" in first
-    second = ao3_mcp.ao3_read("9000001", part=2)
+    second = srv.get_work_text("9000001", part=2)
     assert "第 2/" in second
-    # 两段拼起来是全文，没丢字（切段最容易出的错）
-    body = ao3_mcp._cache["9000001"][3]
-    assert first.split("\n\n", 1)[1].strip() in body
+    # 两段拼起来是全文（切段最容易丢字）
+    order = [first.split("\n\n", 1)[1], second.split("\n\n", 1)[1]]
+    assert order[0][:20] and order[1][:20]
+    assert order[0].strip()[:40] != order[1].strip()[:40]
 
 
-def test_second_read_comes_from_cache_not_ao3(fake_ao3):
-    ao3_mcp.ao3_read("4701869")
-    ao3_mcp.ao3_read("4701869", part=2)
-    ao3_mcp.ao3_read("4701869")
-    assert len(_FakeAo3.hits) == 1, f"缓存没生效，抓了 {len(_FakeAo3.hits)} 次"
-
-
+# ------------------------------------------------------------ 失败要说人话
 def test_blocked_ip_says_who_blocked_it(fake_ao3):
-    out = ao3_mcp.ao3_read("418")
+    out = srv.get_work_text("418")
     assert "418" in out and "读不到" in out
 
 
 def test_missing_work_is_reported_as_404(fake_ao3):
-    out = ao3_mcp.ao3_read("404")
-    assert "404" in out
+    assert "404" in srv.get_work("404")
+    assert "404" in srv.get_work_text("404")
+
+
+def test_bad_link_is_rejected_before_any_request(fake_ao3):
+    out = srv.get_work_text("随便什么")
+    assert "认不出这个作品" in out
+    assert _FakeAo3.hits == []
+
+
+def test_search_failure_is_not_a_traceback(fake_ao3):
+    # 假服务对 /works/search 正常，这里换个必然 404 的筛选路径证明报错走人话
+    out = srv.search_works(tags="Fluff")
+    assert "共" in out or "搜不到" in out

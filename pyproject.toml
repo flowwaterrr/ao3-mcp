@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ao3-reader-mcp"
 version = "0.1.0"
-description = "MCP server that reads a work from Archive of Our Own"
+description = "MCP server to search, inspect and read works on Archive of Our Own"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -18,7 +18,7 @@ dependencies = [
 dev = ["pytest>=8"]
 
 [tool.setuptools]
-py-modules = ["server"]
+py-modules = ["server", "ao3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

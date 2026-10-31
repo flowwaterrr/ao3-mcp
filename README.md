@@ -1,38 +1,49 @@
 # ao3-reader-mcp
 
-一个最小的 [MCP](https://modelcontextprotocol.io) 服务：**读一篇 AO3（Archive of Our Own）同人文的正文。**
+一个 [MCP](https://modelcontextprotocol.io) 服务：**在 AO3（Archive of Our Own）上搜同人、看标签、读正文。**
 
-一件工具，不多做。给作品链接或作品号，拿回标题、作者和正文（长文自动分段，一次约 12,000 字，带续读提示）。
+四件工具，一个出网口。不推荐、不排序「哪篇适合你」——把 AO3 有的东西如实取回来，
+判断留给模型和读者。
+
+| 工具 | 干什么 |
+|---|---|
+| `search_works` | 按关键词 / 标题 / 作者 / 圈子 / CP / 角色 / 标签 / 分级 / 完结 / 字数 / 排序搜，每页 20 条 |
+| `find_tags` | 把模糊说法对到 AO3 的规范标签名（`tag` / `fandom` / `relationship` / `character`） |
+| `get_work` | 看一篇的标签与数据（字数、章节、kudos、收藏、浏览、简介） |
+| `get_work_text` | 读正文；长文按约 12,000 字切段，`part=2` 接着读 |
 
 ```
-ao3_read(work="https://archiveofourown.org/works/4701869", part=1)
+search_works(tags="Time Travel", fandom="Harry Potter - J. K. Rowling", complete_only=True, sort_by="kudos")
+get_work(work_id="4701869")
+get_work_text(work_id="4701869", part=1)
 ```
 
----
+## 一条请求都不浪费
 
-## 为什么只有一件工具
+所有网络请求收在 `ao3.get()` 一处，同一个页面 10 分钟内只抓一次（进程内缓存）。
+所以「搜到 → 看简介 → 读正文」这一串，对 AO3 只产生一次作品页请求 ——
+既不给志愿者站点添麻烦，也不容易触发限流。
 
-搜 AO3 的活儿（按标签、CP、圈子筛）各家做法差异很大，而且很容易做成「帮你挑文」的推荐器 ——
-那已经不是「读」了。这里只做最硬的一件事：**给定一篇，把正文拿到模型手里**。
-要搜就给链接，或者自己另外接一个搜索工具。
+正文解析只用标准库 `html.parser`，不引 BeautifulSoup；正文判定是
+「`div.userstuff` 且祖先里有 `div#chapters`」，**不是**「`div.chapter > div.userstuff`」——
+单章作品没有 `div.chapter` 那一层，按「必须有 chapter」写会解析出 0 字，
+而 0 字会被当成「这篇没正文」，于是明明能读却说读不到。作者的话（`div.notes` / `div.end`）
+和 AO3 的 `Chapter Text` 标记都会被剔掉。
 
-## 安装
+## 安装与运行
 
 ```bash
 git clone <this-repo> && cd ao3-reader-mcp
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+
+python server.py                # stdio（客户端自己拉起来）
+python server.py --http 8765    # Streamable HTTP，端点 http://127.0.0.1:8765/mcp
+PORT=10000 python server.py     # 云端注入端口时自动 bind 0.0.0.0
 ```
 
 `curl_cffi` 是可选但强烈建议的：AO3 前面是 Cloudflare，普通 HTTP 客户端的 TLS 指纹
-在云端出口上常被挡（实测 525/522）。装了就自动用它，没装会退回 `requests`。
-
-## 跑
-
-```bash
-python server.py                # stdio
-python server.py --http 8765    # Streamable HTTP，端点 http://127.0.0.1:8765/mcp
-```
+在机房出口上常被挡。装了就自动用，没装退回 `requests`。
 
 接进客户端（stdio）：
 
@@ -51,38 +62,42 @@ python server.py --http 8765    # Streamable HTTP，端点 http://127.0.0.1:8765
 
 ```python
 from fastapi import FastAPI
-import server as ao3_mcp
+import server as ao3_reader
 
-app = FastAPI(lifespan=ao3_mcp.http_app().lifespan)
-app.mount("/ao3", ao3_mcp.http_app())
+app = FastAPI(lifespan=ao3_reader.http_app().lifespan)
+app.mount("/ao3", ao3_reader.http_app())
 # 端点：/ao3/mcp
 ```
-
-## 它怎么读
-
-- 一次抓整篇（`view_full_work=true`），正文按自然段切成约 12,000 字一段；`part=2` 接着读。
-- 正文解析只用标准库 `html.parser`，不引 BeautifulSoup：
-  正文判定是「`div.userstuff` 且祖先里有 `div#chapters`」，**不是**「`div.chapter > div.userstuff`」——
-  单章作品没有 `div.chapter` 那一层，按「必须有 chapter」写会解析出 0 字，
-  而 0 字会被当成「这篇没正文」，于是明明能读却说读不到。
-- 作者的话（`div.notes` / `div.end`）和 AO3 的 `Chapter Text` 标记都会被剔掉。
-- 同一篇文的正文在进程内缓存 10 分钟：读完第 1 段接着要第 2 段不必再抓一次。
 
 ## 会失败的那些情况（照实说，不猜）
 
 | 情况 | 表现 |
 |---|---|
-| AO3 限流（HTTP 418/429） | `读不到：AO3 这会儿把请求挡了（HTTP 418…）` |
+| AO3 限流（HTTP 418/429/403/503） | `读不到：AO3 这会儿把请求挡了（HTTP 418…）` |
 | 出口被 Cloudflare 卡（52x） | 同上，消息里带状态码 |
-| 作品号不存在 | `读不到：AO3 上没有这个作品号（404）` |
-| 链接不是作品页 | `读不到：认不出这个作品…` |
-| 页面结构变了 / 要登录 | `读不到：页面抓到了但正文是空的…` |
+| 作品号 / 页面不存在 | `…没有这个页面（404）` |
+| 链接不是作品页 | `…认不出这个作品…` |
+| 页面结构变了 / 要登录 | `…页面抓到了但正文是空的…` |
+| 搜索没有结果 | 提示放宽一两个条件，不编造结果 |
 
 抓取超时 15 秒 —— 多数 MCP 客户端在 20 秒左右放弃，服务端等得比客户端还久，
 调用方只会看到一句没有信息量的「超时」。
 
-> AO3 是志愿者在维护的站点。这个服务一次调用只抓一个页面，没有并发、没有轮询。
-> 如果你要批量抓，请自己加限速（仓库里没有批量抓取功能）。
+> AO3 是志愿者在维护的站点。这个服务一次调用只抓一个页面，没有并发、没有轮询、没有批量抓取。
+> 要批量请自己加限速。
+
+## 部署到 Render
+
+仓库根的 `render.yaml` 就是部署描述（免费档 web service）：面板里 New > Blueprint 选这个仓库，
+或者用已有 web service：
+
+```
+Build:  pip install -r requirements.txt
+Start:  python server.py --http $PORT
+```
+
+见到 `$PORT` 就会 bind `0.0.0.0`（否则 Render 外面连不进来）。免费档 15 分钟没请求会睡，
+下一次调用多等 30~50 秒冷启动 —— 客户端超时设短了会误判成「服务挂了」。
 
 ## 测试
 
@@ -91,21 +106,11 @@ pip install pytest
 pytest -q
 ```
 
-测试全是离线的：解析器跑的是 AO3 真实 DOM 结构的两种页面（多章 / 单章），
-工具调用走 fastmcp 的内存传输，不出网。
+全部离线，一个字节都不打真的 AO3：解析器跑的是 AO3 真实 DOM 结构的页面（多章 / 单章 /
+搜索结果 / 作品页），端到端测试在本机起一个假 AO3 服务，把「HTTP → 解析 → 切段 → 工具返回」
+整条链路跑一遍，顺带证明缓存真的让第二次读不再出网。
 
-## 部署到 Render
-
-仓库根的 `render.yaml` 就是部署描述（免费档 web service）：
-
-```bash
-# 面板里 New > Blueprint，选这个仓库；或者用已有的 web service：
-#   Build:  pip install -r requirements.txt
-#   Start:  python server.py --http $PORT
-```
-
-见到 `$PORT` 就会 bind `0.0.0.0`（否则 Render 外面连不进来）。免费档 15 分钟没请求会睡，
-下一次调用多等 30~50 秒冷启动 —— 客户端超时设短了会误判成「服务挂了」。
+为什么不用真站点测：AO3 按出口 IP 限流，测试环境把 IP 打上去，封一次可能很久不解。
 
 ## 许可
 
