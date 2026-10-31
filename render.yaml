@@ -1,0 +1,16 @@
+# Render 蓝图：仓库根放这个文件，Render 里 New > Blueprint 指到本仓库就会照建。
+# 免费档 web service：15 分钟没请求会睡，下一次调用要等 30~50 秒冷启动。
+services:
+  - type: web
+    name: ao3-reader-mcp
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install -r requirements.txt
+    # $PORT 由 Render 注入；server.py 见到 PORT 就 bind 0.0.0.0 跑 Streamable HTTP（端点 /mcp）
+    startCommand: python server.py --http $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"

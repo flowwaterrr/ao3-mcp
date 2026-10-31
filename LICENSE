@@ -1,0 +1,8 @@
+Copyright (c) 2026 sangmo. All rights reserved.
+
+This repository is private and no license is granted. It may not be copied,
+modified, redistributed or used in another product without written permission
+from the copyright holder.
+
+The AO3 page structure this server parses is documented in public and was
+re-implemented from observation; no code from other projects is included.

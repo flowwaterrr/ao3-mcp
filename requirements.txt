@@ -1,0 +1,4 @@
+fastmcp>=2
+requests>=2.31
+# 可选但建议：AO3 前面是 Cloudflare，浏览器指纹的 TLS 握手在云端出口上更容易过
+curl_cffi>=0.7
