@@ -139,6 +139,10 @@ def search_works(
             if not found:          # 翻到底了就别再白打一次 AO3
                 break
     except ao3.Ao3Unavailable as exc:
+        if exc.status in (403, 418, 429, 503):
+            # 降级/恢复期最常见的就是「搜索关了、作品页还开着」——把下一步说清楚
+            return (f"搜不到：{exc}\n"
+                    f"如果 AO3 是把搜索关着而作品页还开着，给已知作品号用 get_work / get_work_text 仍然读得到。")
         return f"搜不到：{exc}"
     except Exception as exc:  # noqa: BLE001  解析器遇到没见过的页面也得说人话
         return f"搜不到：解析 AO3 结果页出错（{type(exc).__name__}），页面结构可能变了"
@@ -165,6 +169,11 @@ def find_tags(term: str, kind: str = "tag") -> str:
     try:
         raw = ao3.get(f"/autocomplete/{kind}.json", {"term": term})
     except ao3.Ao3Unavailable as exc:
+        if exc.status in (403, 404, 503):
+            # 自动补全是动态接口，降级时最先被关的就是它
+            return (f"查不到标签：AO3 的自动补全这会儿没开（HTTP {exc.status}）。"
+                    f"降级/恢复期它经常是关的 —— 直接把标签名写进 search_works(tags=…)，"
+                    f"或者先用 search_works(query=…) 撞一下。")
         return f"查不到标签：{exc}"
     try:
         items = json.loads(raw)

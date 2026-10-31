@@ -38,7 +38,15 @@ _pages: dict[str, tuple[float, str]] = {}
 
 
 class Ao3Unavailable(Exception):
-    """AO3 没给页面（挡了 / 挂了 / 没这篇）。消息直接给模型看，所以写人话。"""
+    """AO3 没给页面（挡了 / 挂了 / 没这篇）。消息直接给模型看，所以写人话。
+
+    `status` 记着 HTTP 码，让上层能按「为什么没给」给出不同的下一步建议 ——
+    比如 404 对自动补全和对作品页是两件完全不同的事。
+    """
+
+    def __init__(self, message: str, status: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 # --------------------------------------------------------------------- 网络
@@ -91,14 +99,17 @@ def get(path: str, params: dict | Iterable[tuple[str, str]] | None = None) -> st
     if resp.status_code == 200:
         html = resp.text
     elif resp.status_code == 404:
-        raise Ao3Unavailable("AO3 上没有这个页面（404），作品号或链接可能贴错了")
+        raise Ao3Unavailable("AO3 上没有这个页面（404），作品号或链接可能贴错了", 404)
     elif resp.status_code in (403, 418, 429, 503):
+        # 418 既可能是限流，也可能是整站维护页（2026-10 那次的维护页就回 418）
         raise Ao3Unavailable(
-            f"AO3 这会儿把请求挡了（HTTP {resp.status_code}，这是它自己的限流，不是我读错链接）。"
-            f"等几分钟再试；反复这样就是这台机器的出口 IP 被 AO3 盯上了"
+            f"AO3 这会儿不给页面（HTTP {resp.status_code}）。这是它那头的状态，不是我读错链接："
+            f"可能是限流，也可能是整站维护 —— otwstatus.org 上有官方状态。"
+            f"等一会儿再试；反复这样才是这台机器的出口被盯上了",
+            resp.status_code,
         )
     else:
-        raise Ao3Unavailable(f"AO3 回了 HTTP {resp.status_code}")
+        raise Ao3Unavailable(f"AO3 回了 HTTP {resp.status_code}", resp.status_code)
 
     _pages[key] = (time.time(), html)
     if len(_pages) > CACHE_PAGES:

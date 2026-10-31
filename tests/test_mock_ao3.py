@@ -153,3 +153,59 @@ def test_search_failure_is_not_a_traceback(fake_ao3):
     # 假服务对 /works/search 正常，这里换个必然 404 的筛选路径证明报错走人话
     out = srv.search_works(tags="Fluff")
     assert "共" in out or "搜不到" in out
+
+
+# ------------------------------------------------- 降级状态（AO3 只开一部分）
+class _DegradedAo3(_FakeAo3):
+    """模拟 AO3 恢复期的降级：搜索和自动补全关着，作品页还开着。"""
+
+    hits: list = []
+
+    def do_GET(self):
+        _DegradedAo3.hits.append(self.path)
+        if self.path.startswith("/works/search"):
+            return self._send(403, "<html><body>Search disabled</body></html>")
+        if self.path.startswith("/autocomplete/"):
+            return self._send(404, "<html><body>Not found</body></html>")
+        return super().do_GET()
+
+
+@pytest.fixture
+def degraded_ao3(monkeypatch):
+    _DegradedAo3.hits = []
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _DegradedAo3)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    monkeypatch.setattr(ao3, "BASE", f"http://127.0.0.1:{httpd.server_address[1]}")
+    monkeypatch.setattr(ao3, "_session", None)
+    ao3.clear_cache()
+    try:
+        yield
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        ao3.clear_cache()
+
+
+def test_search_disabled_says_so_and_points_at_reading(degraded_ao3):
+    out = srv.search_works(tags="Fluff")
+    assert "搜不到" in out and "403" in out
+    assert "get_work" in out, "搜索关了的时候要告诉模型还能怎么走"
+
+
+def test_autocomplete_disabled_is_not_reported_as_a_bad_link(degraded_ao3):
+    out = srv.find_tags("time tra")
+    assert "自动补全" in out and "404" in out
+    assert "作品号" not in out, "404 在自动补全上不是「链接贴错了」"
+    assert "search_works" in out
+
+
+def test_reading_still_works_when_search_is_off(degraded_ao3):
+    """降级的关键承诺：一个工具关了，别的工具不受影响。"""
+    meta = srv.get_work("4701869")
+    text = srv.get_work_text("4701869")
+    assert "《Test Work》" in meta and "标签：Fluff" in meta
+    assert "第一个自然段" in text
+    # 两次读只打了一次作品页（缓存），而且压根没去碰搜索
+    work_hits = [p for p in _DegradedAo3.hits if "/works/4701869" in p]
+    search_hits = [p for p in _DegradedAo3.hits if "/works/search" in p]
+    assert len(work_hits) == 1 and search_hits == []
