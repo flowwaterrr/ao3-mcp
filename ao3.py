@@ -460,8 +460,18 @@ def search_params(*, query=None, title=None, author=None, fandom=None,
 
 
 # --------------------------------------------------------- 作品页元数据解析
+_TAG_DD = {"rating", "warning", "category", "fandom", "relationship", "character", "freeform"}
+_STAT_DD = {"language", "words", "chapters", "comments", "kudos", "bookmarks", "hits",
+            "published", "status", "collections"}
+
+
 class _WorkMeta(HTMLParser):
-    """作品页上的标签 / 数据 / 简介（正文由 _WorkPage 管，两者复用同一份 HTML）。"""
+    """作品页上的标签 / 数据 / 简介（正文由 _WorkPage 管，两者复用同一份 HTML）。
+
+    真页面的写法是 `<dl class="work meta group">`，每个类别一个
+    `<dd class="rating tags">`，值是一串 `<a class="tag">`。所以按 **dd 的 class**
+    判断类别，不依赖外层 dl 的 class —— 靠 dl 判断会在真页面上整块落空。
+    """
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -471,8 +481,10 @@ class _WorkMeta(HTMLParser):
         self.stats: dict[str, str] = {}
         self.summary = ""
         self._div = 0
-        self._dl = ""            # 当前 dl 的用途：tags / stats / ""
         self._summary_at = 0     # div.summary 打开时的 _div 值
+        self._tag_key = ""       # 正在收的标签类别（rating / fandom / …）
+        self._tag_hits = 0       # 这个 dd 里已经收到几条 <a class="tag">
+        self._dd_buf: list[str] = []
         self._grab = ""
         self._grab_tag = ""
         self._buf: list[str] = []
@@ -489,23 +501,29 @@ class _WorkMeta(HTMLParser):
             if "summary" in cls and not self._summary_at:
                 self._summary_at = self._div
             return
-        if tag == "dl":
-            self._dl = "tags" if "tags" in cls else ("stats" if "stats" in cls else "")
+
+        if tag == "dd":
+            for key in cls:
+                if key in _TAG_DD:
+                    self._tag_key, self._tag_hits, self._dd_buf = key, 0, []
+                    return
+                if key in _STAT_DD:
+                    self._open("stat:" + key, "dd")
+                    return
             return
-        if tag == "dd" and self._dl == "tags":
-            self._open("dd:" + next((c for c in cls if c != "tags"), "other"), "dd")
+
+        if tag == "a":
+            if "tag" in cls and self._tag_key:
+                self._open("tagval", "a")
+            elif "author" in a.get("rel", "").split():
+                self._open("author", "a")
             return
-        if tag == "dd" and self._dl == "stats":
-            self._open("stat:" + next((c for c in cls), "other"), "dd")
-            return
-        if tag == "blockquote" and self._summary_at:
-            self._open("summary", "blockquote")
-            return
+
         if tag == "h2" and "title" in cls and not self.title:
             self._open("title", "h2")
             return
-        if tag == "a" and "author" in a.get("rel", "").split():
-            self._open("author", "a")
+        if tag == "blockquote" and self._summary_at:
+            self._open("summary", "blockquote")
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "div":
@@ -513,30 +531,36 @@ class _WorkMeta(HTMLParser):
                 self._summary_at = 0
             self._div = max(0, self._div - 1)
             return
-        if tag == "dl":
-            self._dl = ""
-            return
-        if not self._grab or tag != self._grab_tag:
-            return
-        text = _clean("".join(self._buf))
-        grab, self._grab, self._grab_tag, self._buf = self._grab, "", "", []
-        if not text:
-            return
-        if grab == "title":
-            self.title = text
-        elif grab == "author":
-            if text not in self.authors:
-                self.authors.append(text)
-        elif grab == "summary":
-            self.summary = text
-        elif grab.startswith("stat:"):
-            self.stats[grab[5:]] = text
-        elif grab.startswith("dd:"):
-            self.tags.setdefault(grab[3:], []).append(text)
+
+        if self._grab and tag == self._grab_tag:
+            text = _clean("".join(self._buf))
+            grab, self._grab, self._grab_tag, self._buf = self._grab, "", "", []
+            if text:
+                if grab == "title":
+                    self.title = text
+                elif grab == "author":
+                    if text not in self.authors:
+                        self.authors.append(text)
+                elif grab == "summary":
+                    self.summary = text
+                elif grab == "tagval":
+                    self.tags.setdefault(self._tag_key, []).append(text)
+                    self._tag_hits += 1
+                elif grab.startswith("stat:"):
+                    self.stats[grab[5:]] = text
+
+        if tag == "dd" and self._tag_key:
+            if not self._tag_hits:
+                text = _clean("".join(self._dd_buf))
+                if text:
+                    self.tags.setdefault(self._tag_key, []).append(text)
+            self._tag_key, self._tag_hits, self._dd_buf = "", 0, []
 
     def handle_data(self, data: str) -> None:
         if self._grab:
             self._buf.append(data)
+        if self._tag_key:
+            self._dd_buf.append(data)
 
 
 def parse_work_meta(work_id: str, html: str) -> dict:
