@@ -54,13 +54,18 @@ class _FakeAo3(BaseHTTPRequestHandler):
             return self._send(404, "<html><body>Not found</body></html>")
         if self.path.startswith("/works/418"):
             return self._send(418, "<html><body>Request temporarily denied</body></html>")
+        if self.path.startswith("/works/429"):
+            return self._send(429, "<html><body>Retry later</body></html>", retry_after="120")
         return self._send(500, "unexpected")
 
-    def _send(self, code: int, body: str, ctype: str = "text/html; charset=utf-8") -> None:
+    def _send(self, code: int, body: str, ctype: str = "text/html; charset=utf-8",
+              retry_after: str = "") -> None:
         raw = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
+        if retry_after:
+            self.send_header("Retry-After", retry_after)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -77,6 +82,7 @@ def fake_ao3(monkeypatch):
 
     monkeypatch.setattr(ao3, "BASE", base)
     monkeypatch.setattr(ao3, "_session", None)   # 别复用真 AO3 的 session
+    monkeypatch.setattr(ao3, "_cooldown_until", 0.0)   # 上一个用例的冷却别带进来
     ao3.clear_cache()
     try:
         yield base
@@ -136,6 +142,14 @@ def test_long_work_is_split_and_part_two_is_reachable(fake_ao3):
 def test_blocked_ip_says_who_blocked_it(fake_ao3):
     out = srv.get_work_text("418")
     assert "418" in out and "读不到" in out
+
+
+def test_rate_limit_reports_retry_after_and_stays_off_the_wire(fake_ao3):
+    out = srv.get_work("429")
+    assert "429" in out and "120" in out          # AO3 说等多久就报多久
+    hits_after_refusal = len(_FakeAo3.hits)
+    srv.get_work("4701869")                       # 冷却期内换一篇也不该再出网
+    assert len(_FakeAo3.hits) == hits_after_refusal
 
 
 def test_missing_work_is_reported_as_404(fake_ao3):

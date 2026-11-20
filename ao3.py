@@ -35,6 +35,9 @@ CACHE_PAGES = 16   # 缓存多少页；超了丢最早的，别在进程里攒�
 
 _session: Any = None
 _pages: dict[str, tuple[float, str]] = {}
+# AO3 的限流页带 Retry-After（AO3-6344 里明确写着是给脚本读的）。它说等多少秒就等多少秒，
+# 这段时间内不再出网：每次白撞一次，只会把等待时间越拖越长，也白占调用方的 20 秒超时。
+_cooldown_until = 0.0
 
 
 class Ao3Unavailable(Exception):
@@ -80,8 +83,21 @@ def clear_cache() -> None:
     _pages.clear()
 
 
+def _retry_after(resp) -> Optional[int]:
+    """AO3 限流时给的是秒数（Retry-After: 300）。读不懂就当没给。"""
+    raw = str(resp.headers.get("retry-after") or "").strip()
+    return int(raw) if raw.isdigit() else None
+
+
+def _wait_text(seconds: int) -> str:
+    if seconds < 90:
+        return f"{seconds} 秒"
+    return f"{seconds} 秒（约 {round(seconds / 60)} 分钟）"
+
+
 def get(path: str, params: dict | Iterable[tuple[str, str]] | None = None) -> str:
     """带缓存、带人话报错的 GET。整个仓库只有这里会出网。"""
+    global _cooldown_until
     pairs = _pairs(params)
     key = _cache_key(path, pairs)
     hit = _pages.get(key)
@@ -89,6 +105,15 @@ def get(path: str, params: dict | Iterable[tuple[str, str]] | None = None) -> st
         return hit[1]
 
     url = path if path.startswith("http") else BASE + path
+
+    left = _cooldown_until - time.time()
+    if left > 0:
+        raise Ao3Unavailable(
+            f"AO3 刚回过限流，它自己要求再等 {_wait_text(round(left))} 才放行（Retry-After）。"
+            f"现在撞它只会把等待时间续上",
+            429,
+        )
+
     try:
         resp = _http().get(url, params=pairs or None, timeout=FETCH_TIMEOUT)
     except Exception as exc:  # noqa: BLE001  requests / curl_cffi 的异常没有共同基类
@@ -100,8 +125,22 @@ def get(path: str, params: dict | Iterable[tuple[str, str]] | None = None) -> st
         html = resp.text
     elif resp.status_code == 404:
         raise Ao3Unavailable("AO3 上没有这个页面（404），作品号或链接可能贴错了", 404)
-    elif resp.status_code in (403, 418, 429, 503):
-        # 418 既可能是限流，也可能是整站维护页（2026-10 那次的维护页就回 418）
+    elif resp.status_code in (429, 503):
+        wait = _retry_after(resp)
+        if wait:
+            _cooldown_until = time.time() + wait
+            raise Ao3Unavailable(
+                f"AO3 把这台机器限流了（HTTP {resp.status_code}），它要求等 {_wait_text(wait)} 再试 —— "
+                f"这是 AO3 按出口 IP 算的额度，跟链接对不对无关。等到了再调用就行，中间别重试",
+                resp.status_code,
+            )
+        raise Ao3Unavailable(
+            f"AO3 这会儿不给页面（HTTP {resp.status_code}），多半是限流或维护；"
+            f"它没给 Retry-After，只能隔几分钟再试 —— otwstatus.org 上有官方状态",
+            resp.status_code,
+        )
+    elif resp.status_code in (403, 418):
+        # 403 是 Cloudflare 的挑战页（要跑 JS）；418 既可能是限流，也可能是整站维护页
         raise Ao3Unavailable(
             f"AO3 这会儿不给页面（HTTP {resp.status_code}）。这是它那头的状态，不是我读错链接："
             f"可能是限流，也可能是整站维护 —— otwstatus.org 上有官方状态。"
