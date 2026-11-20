@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from html.parser import HTMLParser
@@ -30,8 +31,10 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
 FETCH_TIMEOUT = 15
 # 同一个页面 10 分钟内只抓一次。搜索 → 看简介 → 读正文 是连着发生的，
 # 三件工具共用一份 HTML，AO3 只被访问一次。
-PAGE_TTL = 600.0
-CACHE_PAGES = 16   # 缓存多少页；超了丢最早的，别在进程里攒整篇小说
+# 想让缓存跨小时累积（进程常驻时才有意义），把 AO3_CACHE_TTL 放大到天级：
+# AO3_CACHE_TTL=604800（7 天）+ AO3_CACHE_PAGES=500，读过的东西就不再回头去问 AO3。
+PAGE_TTL = float(os.environ.get("AO3_CACHE_TTL") or 600)
+CACHE_PAGES = int(os.environ.get("AO3_CACHE_PAGES") or 16)   # 超了丢最早的
 
 _session: Any = None
 _pages: dict[str, tuple[float, str]] = {}
@@ -81,6 +84,11 @@ def _cache_key(path: str, pairs: list[tuple[str, str]]) -> str:
 
 def clear_cache() -> None:
     _pages.clear()
+
+
+def cache_size() -> int:
+    """缓存里现在有几页（给 /health 看）。"""
+    return len(_pages)
 
 
 def _retry_after(resp) -> Optional[int]:

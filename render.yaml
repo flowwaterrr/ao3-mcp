@@ -14,3 +14,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.11.9"
+      # 进程常驻才谈得上缓存：TTL 放到 7 天、页数放到 500（见 README「免费档别睡」）
+      - key: AO3_CACHE_TTL
+        value: "604800"
+      - key: AO3_CACHE_PAGES
+        value: "500"

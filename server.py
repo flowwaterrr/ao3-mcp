@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from typing import Optional
 
 from fastmcp import FastMCP
@@ -37,6 +38,25 @@ mcp = FastMCP(
         "列条目时把摘要和热度如实转述，不要替读者编推荐理由。"
     ),
 )
+
+_STARTED = time.time()
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request):
+    """常驻探针（也给缓存看个数）。
+
+    免费档 15 分钟没请求就睡，一睡缓存全清。外部定时器每 10 分钟打一次这里，
+    进程就一直醒着，缓存也就留得住 —— 只有读过的东西才在缓存里，别指望它变出内容。
+    """
+    from starlette.responses import JSONResponse
+
+    return JSONResponse({
+        "ok": True,
+        "cached_pages": ao3.cache_size(),
+        "cache_ttl_seconds": int(ao3.PAGE_TTL),
+        "uptime_seconds": int(time.time() - _STARTED),
+    })
 
 
 # --------------------------------------------------------------------- 输出格式
