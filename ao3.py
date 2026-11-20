@@ -36,11 +36,16 @@ FETCH_TIMEOUT = 15
 PAGE_TTL = float(os.environ.get("AO3_CACHE_TTL") or 600)
 CACHE_PAGES = int(os.environ.get("AO3_CACHE_PAGES") or 16)   # 超了丢最早的
 
+# 两次出网之间至少隔这么久。AO3 源码里写的阈值是 300 秒 300 次，但 FanFicReadeR 作者的
+# 实测结论是「降到每 5.5 秒一个请求才能持续跑」。请求不隔开，攒出来的就是 429。
+MIN_INTERVAL = float(os.environ.get("AO3_MIN_INTERVAL") or 6)
+
 _session: Any = None
 _pages: dict[str, tuple[float, str]] = {}
 # AO3 的限流页带 Retry-After（AO3-6344 里明确写着是给脚本读的）。它说等多少秒就等多少秒，
 # 这段时间内不再出网：每次白撞一次，只会把等待时间越拖越长，也白占调用方的 20 秒超时。
 _cooldown_until = 0.0
+_next_fetch_at = 0.0
 
 
 class Ao3Unavailable(Exception):
@@ -83,7 +88,9 @@ def _cache_key(path: str, pairs: list[tuple[str, str]]) -> str:
 
 
 def clear_cache() -> None:
+    global _next_fetch_at
     _pages.clear()
+    _next_fetch_at = 0.0
 
 
 def cache_size() -> int:
@@ -105,7 +112,7 @@ def _wait_text(seconds: int) -> str:
 
 def get(path: str, params: dict | Iterable[tuple[str, str]] | None = None) -> str:
     """带缓存、带人话报错的 GET。整个仓库只有这里会出网。"""
-    global _cooldown_until
+    global _cooldown_until, _next_fetch_at
     pairs = _pairs(params)
     key = _cache_key(path, pairs)
     hit = _pages.get(key)
@@ -121,6 +128,12 @@ def get(path: str, params: dict | Iterable[tuple[str, str]] | None = None) -> st
             f"现在撞它只会把等待时间续上",
             429,
         )
+
+    # 把请求摊开。这里睡的是自己的时间，不是 AO3 的额度。
+    gap = _next_fetch_at - time.time()
+    if gap > 0:
+        time.sleep(gap)
+    _next_fetch_at = time.time() + MIN_INTERVAL
 
     try:
         resp = _http().get(url, params=pairs or None, timeout=FETCH_TIMEOUT)

@@ -8,6 +8,7 @@
 要证明线上能不能访问 AO3，那是部署后打 /probe 或者读一次的事，不是测试的事。
 """
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -83,6 +84,7 @@ def fake_ao3(monkeypatch):
     monkeypatch.setattr(ao3, "BASE", base)
     monkeypatch.setattr(ao3, "_session", None)   # 别复用真 AO3 的 session
     monkeypatch.setattr(ao3, "_cooldown_until", 0.0)   # 上一个用例的冷却别带进来
+    monkeypatch.setattr(ao3, "MIN_INTERVAL", 0.0)      # 用例里不真等，专门有一条测这个
     ao3.clear_cache()
     try:
         yield base
@@ -150,6 +152,16 @@ def test_rate_limit_reports_retry_after_and_stays_off_the_wire(fake_ao3):
     hits_after_refusal = len(_FakeAo3.hits)
     srv.get_work("4701869")                       # 冷却期内换一篇也不该再出网
     assert len(_FakeAo3.hits) == hits_after_refusal
+
+
+def test_requests_are_spaced_out(fake_ao3, monkeypatch):
+    # 连续两次出网之间至少隔 MIN_INTERVAL：限流是按单位时间的请求数算的
+    monkeypatch.setattr(ao3, "MIN_INTERVAL", 0.4)
+    ao3.clear_cache()
+    t0 = time.time()
+    srv.get_work("4701869")
+    srv.get_work("4701870")
+    assert time.time() - t0 >= 0.4
 
 
 def test_missing_work_is_reported_as_404(fake_ao3):
