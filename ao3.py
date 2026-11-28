@@ -23,7 +23,8 @@ try:
 except ImportError:  # pragma: no cover
     _curl_cffi = None
 
-BASE = "https://archiveofourown.org"
+# 默认官方站；本地跑可指到第三方镜像。机房出口多数镜像会跳回官方，别指望这条绕封锁。
+BASE = (os.environ.get("AO3_BASE") or "https://archiveofourown.org").rstrip("/")
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
 
@@ -67,8 +68,13 @@ def _http():
     if _session is None:
         if _curl_cffi is not None:
             # AO3 的 Cloudflare 对 chrome 指纹回 403 challenge，safari 指纹实测 200 放行。
-            _session = _curl_cffi.Session(impersonate="safari", timeout=FETCH_TIMEOUT,
-                                          headers={"Accept-Language": "en-US,en;q=0.9"})
+            # 机房出口仍会被挡；AO3_PROXY 填住宅代理（http://user:pass@host:port）走另一个出口。
+            proxy = os.environ.get("AO3_PROXY") or None
+            _session = _curl_cffi.Session(
+                impersonate="safari", timeout=FETCH_TIMEOUT,
+                proxies={"http": proxy, "https": proxy} if proxy else None,
+                headers={"Accept-Language": "en-US,en;q=0.9"},
+            )
         else:
             _session = requests.Session()
             _session.headers.update({"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"})
