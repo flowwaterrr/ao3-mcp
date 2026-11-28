@@ -1,0 +1,14 @@
+name: probe-ao3
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: probe AO3 from GitHub runner
+        run: |
+          UA='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+          for u in "https://archiveofourown.org/" "https://archiveofourown.org/works/4701869?view_adult=true"; do
+            code=$(curl -s -o /tmp/body -w '%{http_code}' -m 30 -A "$UA" "$u" 2>/dev/null || echo ERR)
+            echo "PROBE_URL=$u CODE=$code SIZE=$(wc -c </tmp/body 2>/dev/null || echo 0) HAS_WORK=$(grep -c 'userstuff' /tmp/body 2>/dev/null || echo 0)"
+          done
