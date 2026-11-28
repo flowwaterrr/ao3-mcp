@@ -45,7 +45,7 @@ class _FakeAo3(BaseHTTPRequestHandler):
         _FakeAo3.hits.append(self.path)
         if self.path.startswith("/works/search"):
             return self._send(200, SEARCH_PAGE)
-        if self.path.startswith("/works/4701869"):
+        if self.path.startswith("/works/1234567"):
             return self._send(200, WORK_PAGE)
         if self.path.startswith("/works/9000001"):
             return self._send(200, LONG_PAGE)
@@ -100,7 +100,7 @@ def test_search_works_lists_results(fake_ao3):
     assert "共 42 篇" in out
     assert "《Test Work》" in out and "Ann Writer" in out
     assert "500 kudos" in out and "完结" in out
-    assert "/works/4701869" in out and "/works/4701870" in out
+    assert "/works/1234567" in out and "/works/1234568" in out
     assert any("/works/search" in p for p in _FakeAo3.hits)
 
 
@@ -116,7 +116,7 @@ def test_find_tags_resolves_names(fake_ao3):
 
 
 def test_get_work_shows_tags_and_stats(fake_ao3):
-    out = srv.get_work("4701869")
+    out = srv.get_work("1234567")
     assert "《Test Work》" in out and "Ann Writer" in out
     assert "CP：A/B" in out and "标签：Fluff" in out
     assert "1,234 字" in out and "500 kudos" in out
@@ -124,8 +124,8 @@ def test_get_work_shows_tags_and_stats(fake_ao3):
 
 def test_get_work_then_read_is_one_request(fake_ao3):
     """先看简介、再读正文 —— 两件工具共用同一份 HTML，AO3 只被访问一次。"""
-    srv.get_work("4701869")
-    srv.get_work_text("4701869")
+    srv.get_work("1234567")
+    srv.get_work_text("1234567")
     assert len(_FakeAo3.hits) == 1, f"同一篇抓了 {len(_FakeAo3.hits)} 次"
 
 
@@ -150,7 +150,7 @@ def test_rate_limit_reports_retry_after_and_stays_off_the_wire(fake_ao3):
     out = srv.get_work("429")
     assert "429" in out and "120" in out          # AO3 说等多久就报多久
     hits_after_refusal = len(_FakeAo3.hits)
-    srv.get_work("4701869")                       # 冷却期内换一篇也不该再出网
+    srv.get_work("1234567")                       # 冷却期内换一篇也不该再出网
     assert len(_FakeAo3.hits) == hits_after_refusal
 
 
@@ -159,8 +159,8 @@ def test_requests_are_spaced_out(fake_ao3, monkeypatch):
     monkeypatch.setattr(ao3, "MIN_INTERVAL", 0.4)
     ao3.clear_cache()
     t0 = time.time()
-    srv.get_work("4701869")
-    srv.get_work("4701870")
+    srv.get_work("1234567")
+    srv.get_work("1234568")
     assert time.time() - t0 >= 0.4
 
 
@@ -227,11 +227,11 @@ def test_autocomplete_disabled_is_not_reported_as_a_bad_link(degraded_ao3):
 
 def test_reading_still_works_when_search_is_off(degraded_ao3):
     """降级的关键承诺：一个工具关了，别的工具不受影响。"""
-    meta = srv.get_work("4701869")
-    text = srv.get_work_text("4701869")
+    meta = srv.get_work("1234567")
+    text = srv.get_work_text("1234567")
     assert "《Test Work》" in meta and "标签：Fluff" in meta
     assert "第一个自然段" in text
     # 两次读只打了一次作品页（缓存），而且压根没去碰搜索
-    work_hits = [p for p in _DegradedAo3.hits if "/works/4701869" in p]
+    work_hits = [p for p in _DegradedAo3.hits if "/works/1234567" in p]
     search_hits = [p for p in _DegradedAo3.hits if "/works/search" in p]
     assert len(work_hits) == 1 and search_hits == []

@@ -210,7 +210,7 @@ def find_tags(term: str, kind: str = "tag") -> str:
 def get_work(work_id: str) -> str:
     """看一篇作品的标签和数据（不读正文）。
 
-    work_id: 作品链接（…/works/4701869）或纯数字。
+    work_id: 作品链接（…/works/1234567）或纯数字。
     """
     try:
         wid = ao3.work_id_of(work_id)
@@ -247,7 +247,7 @@ def get_work(work_id: str) -> str:
 def get_work_text(work_id: str, part: int = 1) -> str:
     """读一篇 AO3 同人文的正文。
 
-    work_id: 作品链接（…/works/4701869）或纯数字。
+    work_id: 作品链接（…/works/1234567）或纯数字。
     part: 第几段。长文按约 12,000 字切段，第一次不用传；返回的抬头写着还有几段。
     """
     try:

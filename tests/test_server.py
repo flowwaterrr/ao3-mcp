@@ -57,9 +57,9 @@ SINGLE_CHAPTER_PAGE = """<!doctype html><html><body>
 SEARCH_PAGE = """<!doctype html><html><body>
 <h3 class="heading">42 Found</h3>
 <ol class="work index group">
-<li class="work blurb group" role="article" id="work_4701869">
+<li class="work blurb group" role="article" id="work_1234567">
   <div class="header module">
-    <h4 class="heading"><a href="/works/4701869">Test Work</a> by
+    <h4 class="heading"><a href="/works/1234567">Test Work</a> by
       <a rel="author" href="/users/ann">Ann Writer</a></h4>
     <h5 class="fandoms heading"><a class="tag" href="/tags/hp">Harry Potter - J. K. Rowling</a></h5>
     <ul class="required-tags">
@@ -81,9 +81,9 @@ SEARCH_PAGE = """<!doctype html><html><body>
     <dd class="kudos">500</dd><dd class="bookmarks">12</dd><dd class="hits">9,000</dd>
   </dl>
 </li>
-<li class="work blurb group" role="article" id="work_4701870">
+<li class="work blurb group" role="article" id="work_1234568">
   <div class="header module">
-    <h4 class="heading"><a href="/works/4701870">Second Work</a> by
+    <h4 class="heading"><a href="/works/1234568">Second Work</a> by
       <a rel="author" href="/users/b">B</a></h4>
     <h5 class="fandoms heading"><a class="tag" href="/tags/hp">Harry Potter - J. K. Rowling</a></h5>
   </div>
@@ -130,12 +130,12 @@ def test_empty_page_says_so_instead_of_returning_nothing():
 
 # ------------------------------------------------------------ 作品号 / 参数
 @pytest.mark.parametrize("given", [
-    "4701869",
-    "https://archiveofourown.org/works/4701869",
-    "https://archiveofourown.org/works/4701869/chapters/1",
+    "1234567",
+    "https://archiveofourown.org/works/1234567",
+    "https://archiveofourown.org/works/1234567/chapters/1",
 ])
 def test_work_id_from_id_or_link(given):
-    assert ao3.work_id_of(given) == "4701869"
+    assert ao3.work_id_of(given) == "1234567"
 
 
 def test_work_id_rejects_junk():
@@ -168,7 +168,7 @@ def test_search_page_yields_total_and_two_works():
 def test_blurb_fields():
     works, _ = ao3.parse_search_page(SEARCH_PAGE)
     w = works[0]
-    assert w["work_id"] == "4701869" and w["title"] == "Test Work"
+    assert w["work_id"] == "1234567" and w["title"] == "Test Work"
     assert w["authors"] == ["Ann Writer"]
     assert w["fandoms"] == ["Harry Potter - J. K. Rowling"]
     assert w["relationships"] == ["A/B"] and w["tags"] == ["Fluff"]
@@ -180,7 +180,7 @@ def test_blurb_fields():
 
 # ------------------------------------------------------------ 作品页元数据
 def test_work_meta_parses_tags_stats_and_multiline_summary():
-    meta = ao3.parse_work_meta("4701869", WORK_PAGE)
+    meta = ao3.parse_work_meta("1234567", WORK_PAGE)
     assert meta["title"] == "Test Work" and meta["authors"] == ["Ann Writer"]
     assert meta["rating"] == "General Audiences"
     assert meta["fandoms"] == ["Harry Potter - J. K. Rowling"]

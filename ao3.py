@@ -185,7 +185,7 @@ def get(path: str, params: dict | Iterable[tuple[str, str]] | None = None) -> st
 
 
 def work_id_of(work: str) -> str:
-    """接受作品链接（/works/4701869）、带章节的链接，或纯数字 id。"""
+    """接受作品链接（/works/1234567）、带章节的链接，或纯数字 id。"""
     text = str(work or "").strip()
     m = re.search(r"/works/(\d+)", text)
     if m:
