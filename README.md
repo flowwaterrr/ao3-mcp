@@ -180,6 +180,34 @@ AO3_BASE=https://镜像域名
 **缓存不是绕过上面任何一条的办法。** 它只保住已经读成功的页面：进程重启就清，AO3 不放行时
 缓存里没有的东西一样读不到。它的作用是省重复请求，不是突破封锁。
 
+## 把它接进你的 AI 客户端
+
+**AI 客户端也在本机**（Claude Desktop / Cursor / Codex 等）→ stdio 管道，最省事，不联网、不用密码：
+
+```json
+{
+  "mcpServers": {
+    "ao3": {
+      "command": "/绝对路径/.venv/bin/python",
+      "args": ["/绝对路径/server.py"]
+    }
+  }
+}
+```
+
+**AI 在云端**（Muse 这类只能访问公网 HTTPS 的）→ 本机起 HTTP，再用隧道开成公网地址：
+
+```bash
+AO3_TOKEN=你自己生成的随机串 python server.py --http 8765
+cloudflared tunnel --url http://localhost:8765
+```
+
+把 `https://xxx.trycloudflare.com/mcp` 交给 AI 建 custom connector，Transport 选 Streamable HTTP，
+认证头填 `Authorization: Bearer <同一个随机串>`。设了 `AO3_TOKEN` 才会校验：没带或带错一律 401，
+`/health` 免密码放行（给定时器保温用）。不设 `AO3_TOKEN` 时不校验——本机回环口和已有部署不受影响。
+
+隧道地址是公开的，所以密码必须设。stdio 是本机进程间通信，没有这个暴露面。
+
 ## 测试
 
 ```bash

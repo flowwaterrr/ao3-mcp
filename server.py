@@ -279,7 +279,24 @@ def http_app(path: str = "/mcp"):
         app = FastAPI(lifespan=ao3_reader.http_app().lifespan)
         app.mount("/ao3", ao3_reader.http_app())
     """
-    return mcp.http_app(path=path, json_response=True, stateless_http=True)
+    app = mcp.http_app(path=path, json_response=True, stateless_http=True)
+    token = os.environ.get("AO3_TOKEN")
+    if token:
+        # 隧道/公网部署才需要：没密码谁都能调，等于拿你的 IP 去打 AO3。
+        # /health 放行，定时器不带密码也能保温；stdio 模式不走这里。
+        from starlette.middleware.base import BaseHTTPMiddleware
+        from starlette.responses import JSONResponse
+
+        class _Bearer(BaseHTTPMiddleware):
+            async def dispatch(self, request, call_next):
+                if request.url.path == "/health":
+                    return await call_next(request)
+                if request.headers.get("authorization") != f"Bearer {token}":
+                    return JSONResponse({"error": "unauthorized"}, status_code=401)
+                return await call_next(request)
+
+        app.add_middleware(_Bearer)
+    return app
 
 
 def _http_port() -> Optional[int]:
@@ -304,5 +321,10 @@ if __name__ == "__main__":
         # 客户端缓存的 session id 不会因为重启/冷启动变成永久 404。
         # 云端（Render）必须 bind 0.0.0.0，只听 127.0.0.1 外面连不进来；本地仍只听本机。
         host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
-        mcp.run(transport="http", host=host, port=port,
-                stateless_http=True, json_response=True)
+        if os.environ.get("AO3_TOKEN"):
+            # 带鉴权时走自己起的 app（mcp.run 不会挂我们加的 middleware）
+            import uvicorn
+            uvicorn.run(http_app(), host=host, port=port, log_level="warning")
+        else:
+            mcp.run(transport="http", host=host, port=port,
+                    stateless_http=True, json_response=True)
