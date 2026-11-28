@@ -1,0 +1,22 @@
+name: probe-ao3
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: safari fingerprint probe
+        run: |
+          pip install -q curl_cffi
+          python - <<'PY'
+          from curl_cffi import requests as r
+          u = "https://archiveofourown.org/works/4701869?view_adult=true"
+          try:
+            resp = r.get(u, impersonate="safari", timeout=30)
+            print("PROBE_SAFARI status:", resp.status_code, "len:", len(resp.text), "has_work:", 'userstuff' in resp.text)
+          except Exception as e:
+            print("PROBE_SAFARI ERR:", type(e).__name__, str(e)[:100])
+          PY
