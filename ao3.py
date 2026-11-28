@@ -66,7 +66,8 @@ def _http():
     global _session
     if _session is None:
         if _curl_cffi is not None:
-            _session = _curl_cffi.Session(impersonate="chrome", timeout=FETCH_TIMEOUT,
+            # AO3 的 Cloudflare 对 chrome 指纹回 403 challenge，safari 指纹实测 200 放行。
+            _session = _curl_cffi.Session(impersonate="safari", timeout=FETCH_TIMEOUT,
                                           headers={"Accept-Language": "en-US,en;q=0.9"})
         else:
             _session = requests.Session()
