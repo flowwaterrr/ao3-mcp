@@ -13,9 +13,9 @@
 | `get_work_text` | 读正文；长文按约 12,000 字切段，`part=2` 接着读 |
 
 ```
-search_works(tags="Time Travel", fandom="Harry Potter - J. K. Rowling", complete_only=True, sort_by="kudos")
-get_work(work_id="4701869")
-get_work_text(work_id="4701869", part=1)
+search_works(tags="Time Travel", fandom="Some Fandom", complete_only=True, sort_by="kudos")
+get_work(work_id="1234567")
+get_work_text(work_id="1234567", part=1)
 ```
 
 ## 一条请求都不浪费
@@ -90,39 +90,25 @@ app.mount("/ao3", ao3_reader.http_app())
 > AO3 是志愿者在维护的站点。这个服务一次调用只抓一个页面，没有并发、没有轮询、没有批量抓取。
 > 要批量请自己加限速。
 
-## 部署到 Render
+## 部署
 
-仓库根的 `render.yaml` 就是部署描述（免费档 web service）：面板里 New > Blueprint 选这个仓库，
-或者用已有 web service：
+仓库根的 `render.yaml` 是一份 [Render](https://render.com) Blueprint（免费档 web service）：
+面板里 New > Blueprint 选这个仓库即可，或直接建一个 web service 填：
 
 ```
 Build:  pip install -r requirements.txt
 Start:  python server.py --http $PORT
 ```
 
-见到 `$PORT` 就会 bind `0.0.0.0`（否则 Render 外面连不进来）。免费档 15 分钟没请求会睡，
+见到 `$PORT` 就会 bind `0.0.0.0`（否则外面连不进来）。免费档 15 分钟没请求会睡，
 下一次调用多等 30~50 秒冷启动 —— 客户端超时设短了会误判成「服务挂了」。
 
-## 免费档别睡，缓存才留得住
+其它平台同理：能跑 Python、注入一个 `$PORT` 就能用，没有平台相关的代码。
 
-免费档 15 分钟没请求就休眠，进程一死，内存缓存全清（重新部署也一样清）。所以
-「缓存」在这个部署形态下只有两种活法：
+### 缓存的两个环境变量
 
-**一、让进程一直醒着。** 外部定时器每 10 分钟打一次 `/health`，实例就不进入休眠：
-
-```bash
-curl -s https://<你的服务>.onrender.com/health
-# {"ok":true,"cached_pages":0,"cache_ttl_seconds":600,"uptime_seconds":4}
-```
-
-任何定时器都行（cron-job.org、UptimeRobot、GitHub Actions 的 `schedule`）。本仓库自带一个：
-`.github/workflows/keepalive.yml`，每 10 分钟 GET 一次 `/health`；服务地址默认是
-`ao3-reader-mcp.onrender.com`，换了就在仓库变量里设 `AO3_SERVICE_URL`。
-
-免费档额度是 750 实例小时/月，24/7 约 730 小时 —— 够养一台，别开第二台。
-
-**二、把缓存留久一点。** 默认 10 分钟、16 页就够「搜 → 看简介 → 读正文」这一串用。
-要跨小时积累，就调两个环境变量：
+进程重启（含重新部署、免费档休眠）内存缓存就清。默认 10 分钟、16 页，够「搜 → 看简介 → 读正文」这一串用。
+要跨小时积累就调：
 
 | 变量 | 默认 | 常驻时建议 |
 |---|---|---|
@@ -130,13 +116,12 @@ curl -s https://<你的服务>.onrender.com/health
 | `AO3_CACHE_PAGES` | `16` | `500` |
 
 **说清楚它不是什么：** 缓存只保住「已经成功读过的页面」。AO3 在限流或者开着人机验证的时候，
-缓存里没有的东西一样读不到 —— 它省的是重复请求，不是绕过封锁。落盘也不行：免费档的文件系统
-随实例重置，要持久盘得升到付费档。
+缓存里没有的东西一样读不到 —— 它省的是重复请求，不是绕过封锁。落盘也不行：多数免费档的文件系统
+随实例重置。
 
-## 机房/云部署读不到 AO3：三条路，按成本排
+## 机房 / 云部署读不到 AO3：三条路，按成本排
 
-AO3 没有公开 API，所有开源方案都是抓 HTML，差别只在「从哪个出口抓」。下面的判断来自
-2026-11 实测：本机浏览器指纹 200，Render 机房 Timeout，GitHub Actions 机房 429。
+AO3 没有公开 API，所有开源方案都是抓 HTML，差别只在「从哪个出口抓」。
 
 **一、在自己电脑上跑（免费，最稳）**
 
@@ -149,7 +134,7 @@ python server.py                # stdio，本地客户端
 python server.py --http 8765    # HTTP，同一局域网
 ```
 
-开源同类项目（ArturLys/ao3-mcp、FanFicFare）走的是同一条路：本机跑、指纹伪装、限速、
+同类项目（ArturLys/ao3-mcp、FanFicFare）走的是同一条路：本机跑、指纹伪装、限速、
 本地缓存。FanFicFare 另外支持让本机浏览器打开页面后从浏览器缓存读，Cloudflare 过了验证才抓——
 这两种都要求浏览器在**你自己的机器上**，云主机上不成立。
 
@@ -162,20 +147,18 @@ python server.py --http 8765    # HTTP，同一局域网
 AO3_PROXY=http://user:pass@proxy-host:port
 ```
 
-Render 里加同名环境变量；本地跑就 `export AO3_PROXY=...`。代理必须是住宅 IP 或移动出口，
-机房代理无效。注意：正文会经过代理商，别拿它读不想外泄的内容。
+代理必须是住宅 IP 或移动出口，机房代理无效。注意：正文会经过代理商，别拿它读不想外泄的内容。
 
 **三、镜像站（免费，但机房多半跳回官方）**
 
-第三方镜像（ao3-mirror.cc、aoya.moe、go3-cn.online 等）是反向代理，本机浏览器能用。
-本服务可以把 BASE 指过去：
+第三方镜像是反向代理，本机浏览器能用。本服务可以把 BASE 指过去：
 
 ```
 AO3_BASE=https://镜像域名
 ```
 
 机房出口实测多数镜像会 307 跳回官方站然后撞 525，所以这条只对本地跑有效。镜像是第三方，
-不要在上面登录 AO3 账号；它也可能滞后或改内容。官方恢复直连后把 `AO3_BASE` 删掉即可。
+不要在上面登录 AO3 账号；它也可能滞后或改内容。官方直连恢复后把 `AO3_BASE` 删掉即可。
 
 **缓存不是绕过上面任何一条的办法。** 它只保住已经读成功的页面：进程重启就清，AO3 不放行时
 缓存里没有的东西一样读不到。它的作用是省重复请求，不是突破封锁。
@@ -195,18 +178,18 @@ AO3_BASE=https://镜像域名
 }
 ```
 
-**AI 在云端**（Muse 这类只能访问公网 HTTPS 的）→ 本机起 HTTP，再用隧道开成公网地址：
+**AI 在云端**（只能访问公网 HTTPS 的客户端，自己起不了本地进程）→ 本机起 HTTP，再用隧道开成公网地址：
 
 ```bash
-AO3_TOKEN=你自己生成的随机串 python server.py --http 8765
+AO3_TOKEN=$(openssl rand -hex 16) python server.py --http 8765
 cloudflared tunnel --url http://localhost:8765
 ```
 
 把 `https://xxx.trycloudflare.com/mcp` 交给 AI 建 custom connector，Transport 选 Streamable HTTP，
 认证头填 `Authorization: Bearer <同一个随机串>`。设了 `AO3_TOKEN` 才会校验：没带或带错一律 401，
-`/health` 免密码放行（给定时器保温用）。不设 `AO3_TOKEN` 时不校验——本机回环口和已有部署不受影响。
+`/health` 免密码放行（给定时器探活用）。不设 `AO3_TOKEN` 时不校验 —— 本机回环口不受影响。
 
-隧道地址是公开的，所以密码必须设。stdio 是本机进程间通信，没有这个暴露面。
+隧道地址是公开的，所以密码必须设，而且不要把它写进任何文件。stdio 是本机进程间通信，没有这个暴露面。
 
 ## 测试
 
@@ -215,18 +198,17 @@ pip install pytest
 pytest -q
 ```
 
-全部离线，一个字节都不打真的 AO3，分三层：
+全部离线，一个字节都不打真的 AO3：
 
 | 文件 | 拿什么验 |
 |---|---|
-| `tests/test_server.py` | 按 AO3 结构手写的页面：解析、参数拼装、切段 |
+| `tests/test_server.py` | 按 AO3 结构手写的短页面：正文解析、参数拼装、切段 |
 | `tests/test_mock_ao3.py` | 本机假 AO3：真实 HTTP → 解析 → 切段 → 工具返回整条链路，并证明缓存让第二次读不出网 |
-| `tests/test_real_pages.py` | `tests/fixtures/` 里两个**真页面存档**（20 条结果的搜索页 + 一部 5 万字的作品页） |
+| `tests/test_page_structure.py` | `tests/fixtures/` 里两份完整 DOM 骨架（搜索页 3 张卡片 + 作品页带标签块/统计块），覆盖真页面上踩过的坑 |
 
-真页面那一层不是凑数：第一版解析器在真页面上整块标签是空的（外层 `dl` 的 class 是
-`work meta group` 而不是 `tags`；标签值是 `<dd class="rating tags">` 里一串 `<a class="tag">`），
-手写夹具完全没暴露这个问题。存档来自 Wayback（2026-10 AO3 整站下线期间抓的），
-AO3 回来后抓一份新的丢进 `tests/fixtures/` 就有了新的回归基线。
+`tests/fixtures/` 里的 HTML **全是编的**，没有一行来自真实作品 —— 别人的正文和用户名不随代码分发。
+它们保留的是 AO3 的 DOM 结构：外层 `dl` 的 class 是 `work meta group` 而不是 `tags`；
+标签值是 `<dd class="rating tags">` 里一串 `<a class="tag">`，必须逐条收。
 
 为什么不用真站点测：AO3 按出口 IP 限流，测试环境把 IP 打上去，封一次可能很久不解。
 

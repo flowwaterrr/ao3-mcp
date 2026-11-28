@@ -7,3 +7,9 @@ venv/
 build/
 dist/
 .DS_Store
+
+# 本地凭据 / 部署脚本：不进仓库
+.env
+.env.*
+*.token
+*.log

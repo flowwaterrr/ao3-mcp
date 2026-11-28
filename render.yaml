@@ -1,5 +1,6 @@
-# Render 蓝图：仓库根放这个文件，Render 里 New > Blueprint 指到本仓库就会照建。
+# Render 蓝图示例：仓库根放这个文件，Render 里 New > Blueprint 指到本仓库就会照建。
 # 免费档 web service：15 分钟没请求会睡，下一次调用要等 30~50 秒冷启动。
+# region 按你离 AO3 出口的近远自己改；机房出口读不到 AO3 时按 README「三条路」处理。
 services:
   - type: web
     name: ao3-reader-mcp
@@ -14,8 +15,3 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.11.9"
-      # 进程常驻才谈得上缓存：TTL 放到 7 天、页数放到 500（见 README「免费档别睡」）
-      - key: AO3_CACHE_TTL
-        value: "604800"
-      - key: AO3_CACHE_PAGES
-        value: "500"
